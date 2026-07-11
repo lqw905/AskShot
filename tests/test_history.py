@@ -16,13 +16,7 @@ class HistoryStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             store = HistoryStore(Path(temp_dir), retention_days=0)
 
-            first = store.save(
-                "",
-                "first",
-                image_hash="abc123",
-                task_type="explain",
-                requested_task="translate",
-            )
+            first = store.save("", "first", image_hash="abc123")
             second = store.save("", "second", image_hash="abc123")
 
             self.assertNotEqual(first, second)
@@ -32,13 +26,6 @@ class HistoryStoreTests(unittest.TestCase):
                 {"first", "second"},
                 {json.loads(path.read_text(encoding="utf-8"))["analysis"] for path in records},
             )
-            translated = next(
-                json.loads(path.read_text(encoding="utf-8"))
-                for path in records
-                if json.loads(path.read_text(encoding="utf-8"))["analysis"] == "first"
-            )
-            self.assertEqual("explain", translated["task_type"])
-            self.assertEqual("translate", translated["requested_task"])
 
     def test_clear_removes_only_recorded_screenshots(self):
         with tempfile.TemporaryDirectory() as temp_dir:

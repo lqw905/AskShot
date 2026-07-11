@@ -162,11 +162,8 @@ public partial class App : Application
                 CapturedImage = captured,
             };
             _currentPopup.FollowUpAsked += OnFollowUp;
-            _currentPopup.TaskRequested += OnTaskRequested;
-            await RunTaskAsync(
-                _currentPopup,
-                AnalysisTasks.Explain,
-                new Point(cursorPt.X, cursorPt.Y));
+            await RunAnalysisAsync(
+                _currentPopup, new Point(cursorPt.X, cursorPt.Y));
         }
         catch (Exception ex)
         {
@@ -200,7 +197,6 @@ public partial class App : Application
                 userQuestion: question,
                 previousAnswer: popup.CurrentAnswer,
                 llmConfig: latestConfig.Llm,
-                taskType: popup.CurrentTaskType,
                 cancellationToken: request.Token);
             if (result != null)
                 popup.TryAppendFollowUp(request.Version, result.Summary, question);
@@ -215,25 +211,16 @@ public partial class App : Application
         }
     }
 
-    private async void OnTaskRequested(object? sender, string taskType)
+    private async Task RunAnalysisAsync(
+        ResultPopup popup, Point? initialPosition = null)
     {
-        if (sender is ResultPopup popup)
-            await RunTaskAsync(popup, taskType);
-    }
-
-    private async Task RunTaskAsync(
-        ResultPopup popup, string taskType, Point? initialPosition = null)
-    {
-        var request = popup.BeginTask(taskType, initialPosition);
-        if (taskType == AnalysisTasks.Explain &&
-            popup.TryShowCachedExplain(request.Version))
-            return;
+        var request = popup.BeginAnalysis(initialPosition);
 
         try
         {
             if (!await _inferenceClient.IsHealthy())
             {
-                popup.TryShowTaskResult(request.Version, "Python 服务未运行。");
+                popup.TryShowAnalysisResult(request.Version, "Python 服务未运行。");
                 return;
             }
 
@@ -241,18 +228,10 @@ public partial class App : Application
             var result = await _inferenceClient.AnalyzeAsync(
                 popup.ImageBase64 ?? "",
                 llmConfig: latestConfig.Llm,
-                taskType: taskType,
                 cancellationToken: request.Token);
             if (result == null ||
-                !popup.TryShowTaskResult(
-                    request.Version,
-                    result.Summary,
-                    result.EffectiveTask,
-                    result.Notice))
+                !popup.TryShowAnalysisResult(request.Version, result.Summary))
                 return;
-
-            // The popup may replace a fallback response with its canonical explanation.
-            var displayedSummary = popup.CurrentAnswer;
 
             string? historyScreenshotPath = null;
             if (latestConfig.Data.SaveScreenshots &&
@@ -265,11 +244,9 @@ public partial class App : Application
             }
 
             await _inferenceClient.SaveHistoryAsync(
-                displayedSummary,
+                result.Summary,
                 screenshotPath: historyScreenshotPath,
-                imageHash: popup.ImageHash,
-                taskType: result.EffectiveTask,
-                requestedTask: result.RequestedTask);
+                imageHash: popup.ImageHash);
         }
         catch (OperationCanceledException)
         {
@@ -277,7 +254,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            popup.TryShowTaskResult(request.Version, $"请求失败：{ex.Message}");
+            popup.TryShowAnalysisResult(request.Version, $"请求失败：{ex.Message}");
         }
     }
 

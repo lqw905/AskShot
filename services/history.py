@@ -61,8 +61,6 @@ class HistoryStore:
         user_question: str = "",
         screenshot_path: Optional[str] = None,
         image_hash: str = "",
-        task_type: str = "explain",
-        requested_task: Optional[str] = None,
         tags: Optional[list[str]] = None,
     ) -> str:
         """Save an analysis record. Returns the record ID."""
@@ -80,8 +78,6 @@ class HistoryStore:
             "analysis": analysis,
             "user_question": user_question,
             "screenshot_path": screenshot_path,
-            "task_type": task_type,
-            "requested_task": requested_task or task_type,
             "tags": tags or [],
             "is_favorite": False,
         }

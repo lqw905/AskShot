@@ -1,11 +1,8 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Text.RegularExpressions;
-using AskShot.Client.Models;
 
 namespace AskShot.Client.Views;
 
@@ -15,13 +12,10 @@ public partial class ResultPopup : Window
     private int _requestVersion;
     private CancellationTokenSource? _analysisCancellation;
     private string _textBeforePendingFollowUp = "";
-    private Button[] _taskButtons = [];
-    private readonly CanonicalExplainCache _explainCache = new();
 
     public bool IsPinned => _pinned;
 
     public string CurrentAnswer { get; private set; } = "";
-    public string CurrentTaskType { get; private set; } = AnalysisTasks.Explain;
 
     /// <summary>Popup 持有的截图 base64，追问题时使用，不受全局字段覆盖影响。</summary>
     public string? ImageBase64 { get; set; }
@@ -32,12 +26,6 @@ public partial class ResultPopup : Window
     public ResultPopup()
     {
         InitializeComponent();
-        _taskButtons =
-        [
-            ExplainButton, TranslateButton, SummarizeButton,
-            CodeButton, ErrorButton, StepsButton,
-        ];
-        UpdateTaskVisuals(AnalysisTasks.Explain);
         QuestionBox.TextChanged += (_, _) =>
         {
             PlaceholderText.Visibility = string.IsNullOrEmpty(QuestionBox.Text)
@@ -45,19 +33,12 @@ public partial class ResultPopup : Window
         };
     }
 
-    public (int Version, CancellationToken Token) BeginTask(
-        string taskType, Point? cursorPos = null)
+    public (int Version, CancellationToken Token) BeginAnalysis(Point? cursorPos = null)
     {
-        if (!AnalysisTasks.IsValid(taskType))
-            taskType = AnalysisTasks.Explain;
-
         var request = StartRequest();
-        CurrentTaskType = taskType;
         CurrentAnswer = "";
-        UpdateTaskVisuals(taskType);
         LoadingPanel.Visibility = Visibility.Visible;
-        ResultPanel.Visibility = Visibility.Collapsed;
-        TaskNoticeBar.Visibility = Visibility.Collapsed;
+        ResultText.Visibility = Visibility.Collapsed;
         ResultText.Clear();
         QuestionBox.IsEnabled = false;
         AskButton.IsEnabled = false;
@@ -68,43 +49,25 @@ public partial class ResultPopup : Window
         return request;
     }
 
-    public bool TryShowTaskResult(
-        int version, string text, string? effectiveTask = null, string? notice = null)
+    public bool TryShowAnalysisResult(int version, string text)
     {
         if (version != _requestVersion || !IsLoaded) return false;
 
-        if (effectiveTask != null && AnalysisTasks.IsValid(effectiveTask))
-        {
-            CurrentTaskType = effectiveTask;
-            UpdateTaskVisuals(effectiveTask);
-        }
-
         var cleaned = CleanDisplayText(text);
-        cleaned = _explainCache.Resolve(cleaned, effectiveTask ?? CurrentTaskType);
         CurrentAnswer = cleaned;
         ResultText.Text = cleaned;
-        TaskNoticeText.Text = notice ?? "";
-        TaskNoticeBar.Visibility = string.IsNullOrWhiteSpace(notice)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
 
         LoadingPanel.Visibility = Visibility.Collapsed;
-        ResultPanel.Visibility = Visibility.Visible;
+        ResultText.Visibility = Visibility.Visible;
         QuestionBox.IsEnabled = true;
         AskButton.IsEnabled = true;
         return true;
     }
 
-    public bool TryShowCachedExplain(int version)
-    {
-        return _explainCache.TryGet(out var answer) &&
-            TryShowTaskResult(version, answer, AnalysisTasks.Explain);
-    }
-
     private void ShowPopup(Point? cursorPos)
     {
         double w = double.IsNaN(Width) ? 430 : Width;
-        double h = double.IsNaN(Height) ? 368 : Height;
+        double h = double.IsNaN(Height) ? 320 : Height;
         double workRight = SystemParameters.WorkArea.Right;
         double workBottom = SystemParameters.WorkArea.Bottom;
 
@@ -134,7 +97,6 @@ public partial class ResultPopup : Window
     }
 
     public event EventHandler<string>? FollowUpAsked;
-    public event EventHandler<string>? TaskRequested;
 
     public bool TryAppendFollowUp(int version, string text, string question)
     {
@@ -156,36 +118,6 @@ public partial class ResultPopup : Window
         _analysisCancellation?.Dispose();
         _analysisCancellation = new CancellationTokenSource();
         return (++_requestVersion, _analysisCancellation.Token);
-    }
-
-    private void UpdateTaskVisuals(string taskType)
-    {
-        TaskTitleText.Text = AnalysisTasks.Label(taskType);
-        LoadingText.Text = AnalysisTasks.LoadingText(taskType);
-
-        foreach (var button in _taskButtons)
-        {
-            var isActive = string.Equals(button.Tag?.ToString(), taskType,
-                StringComparison.Ordinal);
-            if (isActive)
-            {
-                button.SetResourceReference(BackgroundProperty, "BrandBrush");
-                button.Foreground = Brushes.White;
-                button.SetResourceReference(BorderBrushProperty, "BrandBrush");
-            }
-            else
-            {
-                button.Background = Brushes.Transparent;
-                button.SetResourceReference(ForegroundProperty, "MutedForegroundBrush");
-                button.BorderBrush = Brushes.Transparent;
-            }
-        }
-    }
-
-    private void Task_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string taskType })
-            TaskRequested?.Invoke(this, taskType);
     }
 
     private void AskFollowUp_Click(object sender, RoutedEventArgs e)

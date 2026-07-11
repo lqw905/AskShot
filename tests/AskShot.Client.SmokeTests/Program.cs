@@ -19,19 +19,4 @@ if (!SecretProtector.TryUnprotect(protectedSecret, out var unprotectedSecret)
     || unprotectedSecret != "test-api-key")
     throw new InvalidOperationException("DPAPI round-trip failed");
 
-if (AnalysisTasks.All.Count != 6 ||
-    AnalysisTasks.Label(AnalysisTasks.Error) != "报错" ||
-    !AnalysisTasks.IsValid(AnalysisTasks.Translate) ||
-    AnalysisTasks.IsValid("unknown"))
-    throw new InvalidOperationException("Analysis task metadata is invalid");
-
-var explainCache = new CanonicalExplainCache();
-if (explainCache.TryGet(out _))
-    throw new InvalidOperationException("New explanation cache should be empty");
-if (explainCache.Resolve("第一次解释", AnalysisTasks.Explain) != "第一次解释" ||
-    explainCache.Resolve("另一种回退解释", AnalysisTasks.Explain) != "第一次解释" ||
-    explainCache.Resolve("翻译结果", AnalysisTasks.Translate) != "翻译结果" ||
-    !explainCache.TryGet(out var cachedExplain) || cachedExplain != "第一次解释")
-    throw new InvalidOperationException("Canonical explanation cache is unstable");
-
 Console.WriteLine("AskShot.Client smoke tests passed.");

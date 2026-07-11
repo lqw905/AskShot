@@ -1,11 +1,6 @@
 """Pydantic models for AskShot inference service."""
 
-from typing import Literal
-
 from pydantic import BaseModel
-
-
-AnalysisTask = Literal["explain", "translate", "summarize", "code", "error", "steps"]
 
 
 class ApiConfig(BaseModel):
@@ -20,7 +15,6 @@ class AnalyzeRequest(BaseModel):
     image_base64: str
     user_question: str | None = None
     previous_answer: str | None = None
-    task_type: AnalysisTask = "explain"
     api_config: ApiConfig | None = None
 
 
@@ -35,9 +29,6 @@ class ApiTestResponse(BaseModel):
 
 class AnalyzeResponse(BaseModel):
     summary: str
-    requested_task: AnalysisTask = "explain"
-    effective_task: AnalysisTask = "explain"
-    notice: str | None = None
 
 
 class HealthResponse(BaseModel):
@@ -51,8 +42,6 @@ class HistoryItem(BaseModel):
     user_question: str = ""
     screenshot_path: str | None = None
     image_hash: str = ""
-    task_type: AnalysisTask = "explain"
-    requested_task: AnalysisTask | None = None
     tags: list[str] = []
 
 
