@@ -13,6 +13,8 @@ public partial class MainWindow : Window
 {
     private readonly InferenceClient _client;
     private readonly AppConfig _config;
+    private readonly UpdateService _updateService = new();
+    private CancellationTokenSource? _updateCancellation;
 
     public event Action? ConfigSaved;
     public event Func<Task>? RestartRequested;
@@ -23,6 +25,7 @@ public partial class MainWindow : Window
         _client = client;
         _config = AppConfig.Load();
         LoadConfigToUi();
+        LblCurrentVersion.Text = $"当前版本 v{UpdateService.CurrentVersion.ToString(3)}";
         Loaded += async (_, _) => await RefreshServiceStatusAsync();
     }
 
@@ -221,6 +224,98 @@ public partial class MainWindow : Window
         await RefreshServiceStatusAsync();
     }
 
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _updateCancellation?.Cancel();
+        _updateCancellation?.Dispose();
+        _updateCancellation = new CancellationTokenSource();
+        var token = _updateCancellation.Token;
+
+        BtnCheckUpdate.IsEnabled = false;
+        BtnCheckUpdate.Content = "检查中...";
+        LblUpdateStatus.Text = "正在连接 GitHub...";
+        UpdateProgress.Visibility = Visibility.Collapsed;
+
+        try
+        {
+            var result = await _updateService.CheckForUpdateAsync(token);
+            if (!result.IsUpdateAvailable)
+            {
+                LblUpdateStatus.Text = $"已是最新版本（v{result.CurrentVersion.ToString(3)}）";
+                ShowToast("当前已是最新版本");
+                return;
+            }
+
+            var release = result.LatestRelease;
+            LblUpdateStatus.Text = $"发现新版本 {release.TagName}";
+            var shouldDownload = MessageBox.Show(
+                $"发现新版本 {release.TagName}。\n\n" +
+                $"安装包大小：{FormatBytes(release.Size)}\n" +
+                "是否现在下载？",
+                "AskShot 更新",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (shouldDownload != MessageBoxResult.Yes)
+                return;
+
+            UpdateProgress.Value = 0;
+            UpdateProgress.Visibility = Visibility.Visible;
+            BtnCheckUpdate.Content = "下载中 0%";
+            var progress = new Progress<int>(value =>
+            {
+                UpdateProgress.Value = value;
+                BtnCheckUpdate.Content = $"下载中 {value}%";
+                LblUpdateStatus.Text = $"正在下载 {release.AssetName}：{value}%";
+            });
+            var installerPath = await _updateService.DownloadInstallerAsync(
+                release, progress, token);
+
+            LblUpdateStatus.Text = "下载完成，SHA-256 校验通过";
+            var shouldInstall = MessageBox.Show(
+                "安装包已下载并校验通过。\n\n" +
+                "是否立即安装？AskShot 将退出，安装程序随后启动。",
+                "AskShot 更新",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (shouldInstall != MessageBoxResult.Yes)
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{installerPath}\"")
+                {
+                    UseShellExecute = true,
+                });
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo(installerPath)
+            {
+                UseShellExecute = true,
+            });
+            Application.Current.Shutdown();
+        }
+        catch (OperationCanceledException)
+        {
+            // Window closed or a newer update request replaced this one.
+        }
+        catch (Exception ex)
+        {
+            LblUpdateStatus.Text = "检查或下载更新失败";
+            MessageBox.Show(
+                $"更新失败：{ex.Message}",
+                "AskShot 更新",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (IsLoaded)
+            {
+                BtnCheckUpdate.IsEnabled = true;
+                BtnCheckUpdate.Content = "检查更新";
+                UpdateProgress.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
     private async Task RefreshServiceStatusAsync()
     {
         LblServiceStatus.Text = "Python 服务: 检测中...";
@@ -236,5 +331,18 @@ public partial class MainWindow : Window
             LblServiceStatus.Text = "Python 服务: 未运行";
             ServiceDot.Fill = (Brush)FindResource("ErrorBrush");
         }
+    }
+
+    private static string FormatBytes(long bytes) =>
+        bytes >= 1024 * 1024
+            ? $"{bytes / 1024d / 1024d:F1} MB"
+            : $"{bytes / 1024d:F1} KB";
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _updateCancellation?.Cancel();
+        _updateCancellation?.Dispose();
+        _updateService.Dispose();
+        base.OnClosed(e);
     }
 }

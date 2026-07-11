@@ -86,6 +86,38 @@
                                             Style="{StaticResource PrimaryButton}"
                                             Margin="0,20,0,0" Width="120"
                                             Click="SaveConfig_Click"/>
+
+                                    <Border Height="1"
+                                            Background="{DynamicResource BorderBrush}"
+                                            Margin="0,24,0,18"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="应用更新"
+                                                   Foreground="{DynamicResource ForegroundBrush}"
+                                                   FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="LblCurrentVersion"
+                                                   Grid.Column="1"
+                                                   Foreground="{DynamicResource MutedForegroundBrush}"
+                                                   FontSize="12"/>
+                                    </Grid>
+                                    <TextBlock x:Name="LblUpdateStatus"
+                                               Text="可手动检查 GitHub 上的最新正式版本"
+                                               Foreground="{DynamicResource MutedForegroundBrush}"
+                                               FontSize="12" Margin="0,6,0,0"/>
+                                    <ProgressBar x:Name="UpdateProgress"
+                                                 Height="5" Minimum="0" Maximum="100"
+                                                 Margin="0,12,0,0"
+                                                 Foreground="{DynamicResource BrandBrush}"
+                                                 Background="{DynamicResource MutedBrush}"
+                                                 Visibility="Collapsed"/>
+                                    <Button x:Name="BtnCheckUpdate"
+                                            Content="检查更新"
+                                            Style="{StaticResource SecondaryButton}"
+                                            Margin="0,14,0,0" Width="120"
+                                            Click="CheckUpdate_Click"/>
                                 </StackPanel>
                             </Border>
                         </TabItem>
