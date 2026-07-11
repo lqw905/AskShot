@@ -2,6 +2,8 @@
 
 import json
 import os
+import tempfile
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -63,8 +65,11 @@ class HistoryStore:
     ) -> str:
         """Save an analysis record. Returns the record ID."""
         ts = datetime.now(timezone.utc)
-        hash_part = image_hash[:8] if image_hash else "00000000"
-        record_id = f"{ts.strftime('%Y-%m-%d_%H%M%S')}_{hash_part}"
+        hash_part = image_hash[:16] if image_hash else "nohash"
+        record_id = (
+            f"{ts.strftime('%Y-%m-%d_%H%M%S_%f')}_"
+            f"{hash_part}_{uuid.uuid4().hex[:12]}"
+        )
 
         record = {
             "id": record_id,
@@ -78,11 +83,50 @@ class HistoryStore:
         }
 
         file_path = self.history_dir / f"{record_id}.json"
-        file_path.write_text(
-            json.dumps(record, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        self._write_json_atomic(file_path, record)
         return record_id
+
+    @staticmethod
+    def _write_json_atomic(file_path: Path, data: object) -> None:
+        """Write JSON without exposing partially-written records."""
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(
+            prefix=f".{file_path.name}.", suffix=".tmp", dir=file_path.parent
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump(data, stream, ensure_ascii=False, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp_path, file_path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+    def clear(self) -> int:
+        """Delete history records and only screenshots explicitly referenced by them."""
+        deleted = 0
+        for file_path in self.history_dir.glob("*.json"):
+            try:
+                record = json.loads(file_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                record = {}
+
+            screenshot_path = record.get("screenshot_path")
+            if screenshot_path:
+                try:
+                    Path(screenshot_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            try:
+                file_path.unlink(missing_ok=True)
+                deleted += 1
+            except OSError:
+                pass
+
+        self._write_json_atomic(self.favorites_file, [])
+        return deleted
 
     def get_recent(self, limit: int = 10, hours: int = 24) -> list[dict]:
         """Get the most recent records within the time window. hours=0 means no time limit."""
@@ -164,7 +208,7 @@ class HistoryStore:
             favs.append(record_id)
             is_fav = True
 
-        self.favorites_file.write_text(json.dumps(favs, indent=2), encoding="utf-8")
+        self._write_json_atomic(self.favorites_file, favs)
 
         # Sync to the record file
         record_file = self.history_dir / f"{record_id}.json"
@@ -172,10 +216,7 @@ class HistoryStore:
             try:
                 record = json.loads(record_file.read_text(encoding="utf-8"))
                 record["is_favorite"] = is_fav
-                record_file.write_text(
-                    json.dumps(record, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
+                self._write_json_atomic(record_file, record)
             except (json.JSONDecodeError, OSError):
                 pass
 
