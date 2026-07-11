@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -107,6 +108,38 @@ CONFIG_PATH = APP_SUPPORT_DIR / "appsettings.mac.json"
 LOG_DIR = APP_SUPPORT_DIR / "logs"
 BASE_URL = "http://127.0.0.1:8900"
 IS_MACOS = platform.system() == "Darwin"
+KEYCHAIN_SERVICE = "AskShot"
+KEYCHAIN_ACCOUNT = "vlm-api-key"
+
+
+def load_api_key_from_keychain() -> str:
+    if not IS_MACOS:
+        return ""
+    result = subprocess.run(
+        ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE,
+         "-a", KEYCHAIN_ACCOUNT, "-w"],
+        capture_output=True, text=True, check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def save_api_key_to_keychain(api_key: str) -> None:
+    if not IS_MACOS:
+        return
+    if not api_key:
+        subprocess.run(
+            ["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE,
+             "-a", KEYCHAIN_ACCOUNT],
+            capture_output=True, check=False,
+        )
+        return
+    result = subprocess.run(
+        ["security", "add-generic-password", "-U", "-s", KEYCHAIN_SERVICE,
+         "-a", KEYCHAIN_ACCOUNT, "-w", api_key],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Unable to store API key in Keychain: {result.stderr.strip()}")
 
 
 class CaptureCancelled(Exception):
@@ -143,26 +176,42 @@ class AppConfig:
     @staticmethod
     def load() -> "AppConfig":
         if not CONFIG_PATH.exists():
-            return AppConfig()
+            config = AppConfig()
+            config.llm.api_key = load_api_key_from_keychain()
+            return config
 
         try:
             raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-            return AppConfig(
-                llm=LlmConfig(**raw.get("llm", {})),
+            llm_raw = dict(raw.get("llm", {}))
+            legacy_api_key = str(llm_raw.pop("api_key", ""))
+            config = AppConfig(
+                llm=LlmConfig(**llm_raw),
                 data=DataConfig(**raw.get("data", {})),
                 hotkeys=HotkeyConfig(**raw.get("hotkeys", {})),
             )
+            config.llm.api_key = load_api_key_from_keychain() or legacy_api_key
+            if legacy_api_key:
+                config.save()
+            return config
         except (OSError, TypeError, json.JSONDecodeError):
             backup = CONFIG_PATH.with_suffix(".invalid.json")
             try:
                 CONFIG_PATH.replace(backup)
             except OSError:
                 pass
-            return AppConfig()
+            config = AppConfig()
+            config.llm.api_key = load_api_key_from_keychain()
+            return config
 
     def save(self) -> None:
         APP_SUPPORT_DIR.mkdir(parents=True, exist_ok=True)
-        CONFIG_PATH.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+        save_api_key_to_keychain(self.llm.api_key)
+        payload = asdict(self)
+        payload["llm"].pop("api_key", None)
+        temp_path = CONFIG_PATH.with_suffix(".tmp")
+        temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp_path.chmod(0o600)
+        temp_path.replace(CONFIG_PATH)
 
     def api_payload(self) -> dict[str, Any]:
         return {
@@ -180,13 +229,20 @@ class AppConfig:
 
 
 class ApiClient:
+    def __init__(self, service_token: str, instance_id: str):
+        self.service_token = service_token
+        self.instance_id = instance_id
+
     def request_json(self, method: str, path: str, payload: dict[str, Any] | None = None, timeout: float = 60) -> Any:
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             f"{BASE_URL}{path}",
             data=body,
             method=method,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "X-AskShot-Token": self.service_token,
+            },
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -198,8 +254,12 @@ class ApiClient:
 
     def is_healthy(self) -> bool:
         try:
-            self.request_json("GET", "/health", timeout=2)
-            return True
+            health = self.request_json("GET", "/health", timeout=2)
+            return (
+                health.get("status") == "ok"
+                and health.get("service") == "askshot"
+                and health.get("instance_id") == self.instance_id
+            )
         except Exception:
             return False
 
@@ -244,6 +304,9 @@ class ApiClient:
     def search_history(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         return self.request_json("POST", "/history/search", {"query": query, "limit": limit}, timeout=10).get("results", [])
 
+    def clear_history(self) -> int:
+        return int(self.request_json("POST", "/history/clear", timeout=10).get("deleted", 0))
+
     def toggle_favorite(self, record_id: str) -> bool:
         quoted = urllib.parse.quote(record_id, safe="")
         return bool(self.request_json("POST", f"/history/favorite/{quoted}", timeout=10).get("is_favorite"))
@@ -268,6 +331,10 @@ class PythonServiceManager:
         stderr = (LOG_DIR / "python-service.err.log").open("a", encoding="utf-8")
         env = os.environ.copy()
         env["ASKSHOT_DATA_DIR"] = str(DATA_DIR)
+        env["ASKSHOT_PORT"] = "8900"
+        env["ASKSHOT_SERVICE_TOKEN"] = self.api.service_token
+        env["ASKSHOT_INSTANCE_ID"] = self.api.instance_id
+        env["ASKSHOT_RETENTION_DAYS"] = str(AppConfig.load().data.history_retention_days)
 
         command = [str(service_exe)] if service_exe else [sys.executable, "main.py"]
         cwd = service_exe.parent if service_exe else SERVICES_DIR
@@ -595,6 +662,9 @@ class ResultPopup(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.image_base64 = ""
+        self.source_image: QImage | None = None
+        self.image_hash = ""
         self.pinned = False
         self.setWindowTitle("AskShot")
         self.setWindowFlags(Qt.WindowType.Tool)
@@ -873,10 +943,11 @@ class ConfigWindow(QMainWindow):
     def _clear_history(self) -> None:
         if QMessageBox.question(self, "Confirm", "Clear all history records?") != QMessageBox.StandardButton.Yes:
             return
-        history_dir = DATA_DIR / "history"
-        for file in history_dir.glob("*.json"):
-            file.unlink(missing_ok=True)
-        QMessageBox.information(self, "Done", "History cleared.")
+        try:
+            deleted = self.api.clear_history()
+            QMessageBox.information(self, "Done", f"Cleared {deleted} history records.")
+        except Exception as exc:
+            QMessageBox.warning(self, "History", str(exc))
 
     def refresh_service_status(self) -> None:
         self.service_status.setText("Python Service: running" if self.api.is_healthy() else "Python Service: stopped")
@@ -962,14 +1033,27 @@ class HistoryWindow(QDialog):
         self.details.setPlainText(json.dumps(record, ensure_ascii=False, indent=2))
 
 
+@dataclass(frozen=True)
+class AnalysisRequest:
+    popup: ResultPopup
+    config: AppConfig
+    image_base64: str
+    image: QImage
+    image_hash: str
+    question: str
+    save_record: bool
+
+
 class Controller(QObject):
-    analysis_done = Signal(str, str, bool)
-    analysis_failed = Signal(str)
+    analysis_done = Signal(object, str)
+    analysis_failed = Signal(object, str)
 
     def __init__(self):
         super().__init__()
         self.config = AppConfig.load()
-        self.api = ApiClient()
+        self.service_token = secrets.token_urlsafe(32)
+        self.service_instance_id = secrets.token_hex(16)
+        self.api = ApiClient(self.service_token, self.service_instance_id)
         self.service = PythonServiceManager(self.api)
         self.capture = DesktopCapture()
         self.popup: ResultPopup | None = None
@@ -977,9 +1061,6 @@ class Controller(QObject):
         self.config_window: ConfigWindow | None = None
         self.history_window: HistoryWindow | None = None
         self.overlay: SelectionOverlay | None = None
-        self.last_image_base64 = ""
-        self.last_image: QImage | None = None
-        self.last_hash = ""
         self.analysis_done.connect(self._show_analysis)
         self.analysis_failed.connect(self._show_error)
 
@@ -1113,9 +1194,7 @@ class Controller(QObject):
             QMessageBox.warning(None, "AskShot", str(exc))
 
     def _start_analysis(self, image_base64: str, image: QImage, width: int, height: int) -> None:
-        self.last_image_base64 = image_base64
-        self.last_image = image
-        self.last_hash = hashlib.md5(image_base64[:100].encode("utf-8")).hexdigest()[:8]
+        image_hash = hashlib.sha256(image_base64.encode("utf-8")).hexdigest()[:16]
         if self.popup is not None:
             if self.popup.pinned:
                 pinned_popup = self.popup
@@ -1126,60 +1205,77 @@ class Controller(QObject):
             else:
                 self.popup.close()
         self.popup = ResultPopup()
-        self.popup.follow_up.connect(self.ask_follow_up)
+        self.popup.image_base64 = image_base64
+        self.popup.source_image = image.copy()
+        self.popup.image_hash = image_hash
+        self.popup.follow_up.connect(
+            lambda question, popup=self.popup: self.ask_follow_up(popup, question)
+        )
         self.popup.show_text(f"Analyzing {width} x {height}...")
-        self._analyze_async(image_base64, None, True)
+        self._analyze_async(self.popup, "", True)
 
     def _forget_pinned_popup(self, popup: ResultPopup) -> None:
         if popup in self.pinned_popups:
             self.pinned_popups.remove(popup)
 
-    def ask_follow_up(self, question: str) -> None:
-        if not self.last_image_base64:
+    def ask_follow_up(self, popup: ResultPopup, question: str) -> None:
+        if not popup.image_base64 or popup.source_image is None:
             return
-        self._analyze_async(self.last_image_base64, question, False)
+        self._analyze_async(popup, question, False)
 
-    def _analyze_async(self, image_base64: str, question: str | None, save_record: bool) -> None:
+    def _analyze_async(self, popup: ResultPopup, question: str, save_record: bool) -> None:
         config = AppConfig.load()
         self.config = config
+        if popup.source_image is None:
+            return
+        request = AnalysisRequest(
+            popup=popup,
+            config=config,
+            image_base64=popup.image_base64,
+            image=popup.source_image.copy(),
+            image_hash=popup.image_hash,
+            question=question,
+            save_record=save_record,
+        )
 
         def run() -> None:
             try:
-                summary = self.api.analyze(image_base64, config, question)
-                self.analysis_done.emit(summary, question or "", save_record)
+                summary = self.api.analyze(request.image_base64, config, request.question or None)
+                self.analysis_done.emit(request, summary)
             except Exception as exc:
-                self.analysis_failed.emit(str(exc))
+                self.analysis_failed.emit(request, str(exc))
 
         threading.Thread(target=run, daemon=True).start()
 
-    def _show_analysis(self, summary: str, question: str, save_record: bool) -> None:
-        if self.popup is None:
-            self.popup = ResultPopup()
-            self.popup.follow_up.connect(self.ask_follow_up)
-        if question:
-            self.popup.append_text(summary)
+    def _show_analysis(self, request: AnalysisRequest, summary: str) -> None:
+        popup = request.popup
+        if request.question:
+            popup.append_text(summary)
         else:
-            self.popup.show_text(summary)
+            popup.show_text(summary)
 
         screenshot_path = None
-        if save_record and self.config.data.save_screenshots and self.last_image is not None:
-            screenshot_path = self._save_screenshot(self.last_image)
-        if save_record:
+        if request.save_record and request.config.data.save_screenshots:
+            screenshot_path = self._save_screenshot(
+                request.image, request.image_hash, request.config
+            )
+        if request.save_record:
             try:
-                self.api.save_history(summary, question, screenshot_path, self.last_hash)
+                self.api.save_history(
+                    summary, request.question, screenshot_path, request.image_hash
+                )
             except Exception:
                 pass
 
-    def _show_error(self, message: str) -> None:
-        if self.popup:
-            self.popup.append_text(f"Error: {message}")
-        else:
-            QMessageBox.warning(None, "AskShot", message)
+    def _show_error(self, request: AnalysisRequest, message: str) -> None:
+        request.popup.append_text(f"Error: {message}")
 
-    def _save_screenshot(self, image: QImage) -> str:
-        directory = self.config.screenshots_dir()
+    def _save_screenshot(self, image: QImage, image_hash: str, config: AppConfig) -> str:
+        directory = config.screenshots_dir()
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / f"{datetime.now():%Y-%m-%d_%H%M%S}_{self.last_hash}.png"
+        path = directory / (
+            f"{datetime.now():%Y-%m-%d_%H%M%S_%f}_{image_hash}_{secrets.token_hex(6)}.png"
+        )
         image.save(str(path), "PNG")
         return str(path)
 
