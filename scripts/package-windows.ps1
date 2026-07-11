@@ -39,6 +39,7 @@ dotnet publish src\AskShot.Client\AskShot.Client.csproj `
     -c Release `
     -r win-x64 `
     --self-contained true `
+    -p:Version=$Version `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
     -p:EnableCompressionInSingleFile=true `
@@ -54,7 +55,7 @@ AskShot Windows portable build.
 First run:
 1. Run AskShot.Client.exe.
 2. Configure your VLM API in the tray Console.
-3. Use Ctrl+Shift+A to capture and explain.
+3. Check or change the screenshot hotkey in the Console, then capture to explain.
 "@ | Set-Content -Encoding UTF8 (Join-Path $AppDir "README.txt")
 
 New-Item -ItemType Directory -Force (Join-Path $RootDir "out") | Out-Null
