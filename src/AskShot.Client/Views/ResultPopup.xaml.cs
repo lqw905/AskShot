@@ -55,7 +55,7 @@ public partial class ResultPopup : Window
 
         var cleaned = CleanDisplayText(text);
         CurrentAnswer = cleaned;
-        ResultText.Text = cleaned;
+        ResultText.Text = FormatDisplayText(cleaned);
 
         LoadingPanel.Visibility = Visibility.Collapsed;
         ResultText.Visibility = Visibility.Visible;
@@ -104,7 +104,7 @@ public partial class ResultPopup : Window
 
         var cleaned = CleanDisplayText(text, question);
         CurrentAnswer = cleaned;
-        ResultText.Text = $"{_textBeforePendingFollowUp}\n\n{question}\n{cleaned}";
+        ResultText.Text = $"{_textBeforePendingFollowUp}\n\n{question}\n{FormatDisplayText(cleaned)}";
         ResultText.ScrollToEnd();
         QuestionBox.IsEnabled = true;
         AskButton.IsEnabled = true;
@@ -212,5 +212,10 @@ public partial class ResultPopup : Window
         }
 
         return cleaned.Trim();
+    }
+
+    private static string FormatDisplayText(string text)
+    {
+        return string.IsNullOrWhiteSpace(text) ? "" : $"\u3000\u3000{text.TrimStart()}";
     }
 }
