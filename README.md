@@ -187,7 +187,7 @@ bin/publish/AskShot.Client.exe
 1. **单截图源原则**：`CreateDC("DISPLAY")` 一次性捕获整个虚拟屏幕（跨多显示器），坐标映射用 `mouse_DIP × DPI_Scale = pixel`，从同一张位图裁切选区——避免高 DPI 环境下选框与截图错位。
 2. **C# 主进程，Python 子进程**：C# 负责 Windows 桌面交互（热键、GDI 截图、WPF UI），Python 负责 HTTP 代理转发和 JSON 历史。通过 `System.Diagnostics.Process` 管理，窗口隐藏、异常自动重启。
 3. **零数据库**：历史记录写入 `data/history/*.json`，检索用纯文本关键词匹配，无需数据库引擎。
-4. **配置即 JSON**：LLM 配置保存在 `appsettings.json`（与可执行文件同目录），便于迁移和备份。
+4. **配置与密钥分离**：普通设置保存在用户目录的 JSON；API Key 在 Windows 使用 DPAPI 加密，在 macOS 存入 Keychain，不以明文落盘。
 
 ---
 
@@ -300,6 +300,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 | `POST` | `/config/test` | 测试 LLM API 连通性（不发送截图） |
 | `POST` | `/history/save` | 写入一条分析记录 |
 | `POST` | `/history/search` | 按关键词检索历史 |
+| `POST` | `/history/clear` | 清空历史及记录明确关联的截图 |
 
 `/analyze` 请求体示例：
 
