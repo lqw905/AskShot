@@ -2,11 +2,11 @@
 # 依赖：NSIS 已安装（choco install nsis 或 winget install NSIS.NSIS）
 # 先运行 package-windows.ps1 生成产物，再调用 makensis 打包
 
-$ErrorActionPreference = "Stop"
-
 param(
     [switch] $SkipPackage = $false
 )
+
+$ErrorActionPreference = "Stop"
 
 $RootDir = Resolve-Path (Join-Path $PSScriptRoot "..")
 Set-Location $RootDir
