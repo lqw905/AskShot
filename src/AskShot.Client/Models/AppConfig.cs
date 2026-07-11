@@ -1,5 +1,9 @@
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AskShot.Client.Models;
 
@@ -42,6 +46,9 @@ public class AppConfig
                     new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new AppConfig();
 
                 ApplyLegacyLlmFields(config, json);
+                config.Llm.LoadProtectedApiKey();
+                if (ContainsPlaintextApiKey(json))
+                    config.Save();
                 if (path == LegacyConfigPath)
                     config.Save();
                 return config;
@@ -62,6 +69,7 @@ public class AppConfig
 
     public void Save()
     {
+        Llm.ProtectApiKey();
         var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
 
         // 优先写 AppData。若被拒绝，回退到可执行目录
@@ -107,6 +115,20 @@ public class AppConfig
         }
     }
 
+    private static bool ContainsPlaintextApiKey(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("Llm", out var llm)) return false;
+            return GetString(llm, "ApiKey", "api_key") is not null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string? GetString(JsonElement element, params string[] names)
     {
         foreach (var name in names)
@@ -135,10 +157,96 @@ public class AppConfig
 public class LlmConfig
 {
     public string Endpoint { get; set; } = "";  // 空 = Mock 模式
+    [JsonIgnore]
     public string ApiKey { get; set; } = "";
+    public string ApiKeyProtected { get; set; } = "";
     public string Model { get; set; } = "qwen3-vl-flash";
     public float Temperature { get; set; } = 0.7f;
     public int MaxTokens { get; set; } = 2048;
+
+    internal void LoadProtectedApiKey()
+    {
+        if (string.IsNullOrWhiteSpace(ApiKeyProtected)) return;
+        if (SecretProtector.TryUnprotect(ApiKeyProtected, out var value))
+            ApiKey = value;
+        else
+            ApiKey = "";
+    }
+
+    internal void ProtectApiKey()
+    {
+        ApiKeyProtected = string.IsNullOrEmpty(ApiKey)
+            ? ""
+            : SecretProtector.Protect(ApiKey);
+    }
+}
+
+internal static class SecretProtector
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DataBlob
+    {
+        public int Size;
+        public IntPtr Data;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(
+        ref DataBlob input, string? description, IntPtr entropy, IntPtr reserved,
+        IntPtr prompt, uint flags, out DataBlob output);
+
+    [DllImport("crypt32.dll", SetLastError = true)]
+    private static extern bool CryptUnprotectData(
+        ref DataBlob input, IntPtr description, IntPtr entropy, IntPtr reserved,
+        IntPtr prompt, uint flags, out DataBlob output);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    public static string Protect(string value) => Transform(value, protect: true);
+
+    public static bool TryUnprotect(string protectedValue, out string value)
+    {
+        try
+        {
+            value = Transform(protectedValue, protect: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            value = "";
+            return false;
+        }
+    }
+
+    private static string Transform(string value, bool protect)
+    {
+        var bytes = protect ? Encoding.UTF8.GetBytes(value) : Convert.FromBase64String(value);
+        var input = new DataBlob { Size = bytes.Length, Data = Marshal.AllocHGlobal(bytes.Length) };
+        DataBlob output = default;
+        try
+        {
+            Marshal.Copy(bytes, 0, input.Data, bytes.Length);
+            var ok = protect
+                ? CryptProtectData(ref input, "AskShot API Key", IntPtr.Zero, IntPtr.Zero,
+                    IntPtr.Zero, 0, out output)
+                : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero,
+                    IntPtr.Zero, 0, out output);
+            if (!ok)
+                throw new CryptographicException(Marshal.GetLastWin32Error());
+
+            var transformed = new byte[output.Size];
+            Marshal.Copy(output.Data, transformed, 0, transformed.Length);
+            return protect
+                ? Convert.ToBase64String(transformed)
+                : Encoding.UTF8.GetString(transformed);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(input.Data);
+            if (output.Data != IntPtr.Zero) LocalFree(output.Data);
+        }
+    }
 }
 
 public class HotkeyConfig

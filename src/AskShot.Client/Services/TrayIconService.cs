@@ -19,7 +19,6 @@ public class TrayIconService : IDisposable
     private bool _visible;
     private bool _disposed;
     private Window? _menuWindow;
-    private bool _menuClosing;
 
     public event Action? DoubleClick;
     public event Action? OpenConsole;
@@ -91,16 +90,7 @@ public class TrayIconService : IDisposable
 
             var panel = new System.Windows.Controls.StackPanel();
             panel.Children.Add(CreateMenuButton("控制台", OpenConsole));
-            panel.Children.Add(CreateMenuButton("搜索历史", () =>
-            {
-                _menuClosing = true;
-                _menuWindow?.Close();
-                _menuWindow = null;
-                _menuClosing = false;
-                // Close 完成后再弹窗，避免 Deactivated 冲突
-                Application.Current.Dispatcher.BeginInvoke(
-                    new Action(() => MessageBox.Show("功能尚未开启", "AskShot")));
-            }));
+            panel.Children.Add(CreateMenuButton("搜索历史", OpenSearch));
             panel.Children.Add(new System.Windows.Controls.Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(0xED, 0xE9, 0xDE)),
@@ -134,7 +124,7 @@ public class TrayIconService : IDisposable
             // 窗口失去激活状态时自动关闭（点击外部、弹出 MessageBox、打开其他窗口等）
             _menuWindow.Deactivated += (_, _) =>
             {
-                if (!_menuClosing && _menuWindow?.IsVisible == true)
+                if (_menuWindow?.IsVisible == true)
                     _menuWindow.Close();
             };
             _menuWindow.Show();
@@ -145,7 +135,7 @@ public class TrayIconService : IDisposable
         }
     }
 
-    private static System.Windows.Controls.Button CreateMenuButton(string text, Action click)
+    private static System.Windows.Controls.Button CreateMenuButton(string text, Action? click)
     {
         var btn = new System.Windows.Controls.Button
         {
@@ -160,7 +150,7 @@ public class TrayIconService : IDisposable
             FontSize = 13,
         };
 
-        btn.Click += (_, _) => click();
+        btn.Click += (_, _) => click?.Invoke();
 
         // Mouse hover effect
         System.Windows.Controls.Button? b = btn;

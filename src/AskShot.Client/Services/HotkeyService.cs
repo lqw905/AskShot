@@ -34,9 +34,14 @@ public class HotkeyService : IDisposable
         var (modifiers, key) = ParseHotkey(hotkey);
         var id = _nextId++;
 
+        if (!NativeMethods.RegisterHotKey(
+            _hwndSource!.Handle, id, modifiers, key))
+        {
+            throw new System.ComponentModel.Win32Exception(
+                Marshal.GetLastWin32Error(), $"快捷键 {hotkey} 注册失败");
+        }
+
         _hotkeys[id] = (modifiers, key, callback);
-        NativeMethods.RegisterHotKey(
-            _hwndSource!.Handle, id, modifiers, key);
 
         return id;
     }
@@ -95,7 +100,8 @@ public class HotkeyService : IDisposable
                         key = (uint)(part[0]);
                     else if (part.Length == 1 && part[0] >= '0' && part[0] <= '9')
                         key = (uint)(part[0]);
-                    else if (part.StartsWith("F") && int.TryParse(part[1..], out var fn))
+                    else if (part.StartsWith("F") && int.TryParse(part[1..], out var fn)
+                        && fn is >= 1 and <= 24)
                         key = (uint)(0x70 + fn - 1); // VK_F1 = 0x70
                     break;
             }
