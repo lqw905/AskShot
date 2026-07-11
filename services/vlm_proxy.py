@@ -42,25 +42,30 @@ MOCK_RESPONSE = """1. 内容识别：这是一个桌面应用截图，包含界�
 
 
 class VlmProxy:
+    def __init__(self) -> None:
+        self._client = httpx.AsyncClient()
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
     async def test_connection(self, api_config: ApiConfig) -> tuple[bool, str]:
         endpoint = (api_config.endpoint or "").strip().rstrip("/")
         if not endpoint or endpoint == "mock":
             return False, "未配置 API 地址，当前会进入 Mock 模式。"
 
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                headers = {}
-                if api_config.api_key:
-                    headers["Authorization"] = f"Bearer {api_config.api_key}"
+            headers = {}
+            if api_config.api_key:
+                headers["Authorization"] = f"Bearer {api_config.api_key}"
 
-                resp = await client.get(f"{endpoint}/models", headers=headers)
-                if resp.status_code == 200:
-                    return True, "LLM API 连接正常。"
-                if resp.status_code in (401, 403):
-                    return False, "API 地址可访问，但 API Key 未授权或权限不足。"
-                if resp.status_code == 404:
-                    return False, "API 地址可访问，但 /models 不存在；请确认地址是否应包含 /v1。"
-                return False, f"API 返回 HTTP {resp.status_code}: {resp.text[:200]}"
+            resp = await self._client.get(f"{endpoint}/models", headers=headers, timeout=10)
+            if resp.status_code == 200:
+                return True, "LLM API 连接正常。"
+            if resp.status_code in (401, 403):
+                return False, "API 地址可访问，但 API Key 未授权或权限不足。"
+            if resp.status_code == 404:
+                return False, "API 地址可访问，但 /models 不存在；请确认地址是否应包含 /v1。"
+            return False, f"API 返回 HTTP {resp.status_code}: {resp.text[:200]}"
         except httpx.ConnectError:
             return False, "无法连接到 API 地址，请检查服务是否启动、地址和端口是否正确。"
         except httpx.TimeoutException:
@@ -117,19 +122,19 @@ class VlmProxy:
             headers["Authorization"] = f"Bearer {api_config.api_key}"
 
         try:
-            async with httpx.AsyncClient(timeout=60) as client:
-                resp = await client.post(
-                    f"{api_config.endpoint.rstrip('/')}/chat/completions",
-                    headers=headers,
-                    json={
-                        "model": api_config.model,
-                        "messages": messages,
-                        "temperature": api_config.temperature,
-                        "max_tokens": api_config.max_tokens,
-                    },
-                )
-                resp.raise_for_status()
-                data = resp.json()
+            resp = await self._client.post(
+                f"{api_config.endpoint.rstrip('/')}/chat/completions",
+                headers=headers,
+                json={
+                    "model": api_config.model,
+                    "messages": messages,
+                    "temperature": api_config.temperature,
+                    "max_tokens": api_config.max_tokens,
+                },
+                timeout=60,
+            )
+            resp.raise_for_status()
+            data = resp.json()
 
             summary = clean_response_text(data["choices"][0]["message"]["content"])
             return AnalyzeResponse(summary=summary)

@@ -158,7 +158,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ClearHistory_Click(object sender, RoutedEventArgs e)
+    private async void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
         var btn = (System.Windows.Controls.Button)sender;
         if (btn.Content?.ToString() == "清空历史记录")
@@ -185,57 +185,16 @@ public partial class MainWindow : Window
         btn.Content = "清空历史记录";
         btn.Style = (Style)FindResource("DangerGhostButton");
 
-        var historyDir = Path.Combine(AppConfig.DataDir, "history");
-        if (Directory.Exists(historyDir))
+        try
         {
-            foreach (var f in Directory.GetFiles(historyDir, "*.json"))
-            {
-                // 删除关联的截图文件
-                try
-                {
-                    var json = File.ReadAllText(f);
-                    using var doc = System.Text.Json.JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("screenshot_path", out var pathProp)
-                        && pathProp.ValueKind == System.Text.Json.JsonValueKind.String)
-                    {
-                        var screenshotPath = pathProp.GetString();
-                        if (!string.IsNullOrEmpty(screenshotPath) && File.Exists(screenshotPath))
-                            File.Delete(screenshotPath);
-                    }
-                }
-                catch { /* 单个记录解析失败不影响继续清理 */ }
-
-                File.Delete(f);
-            }
+            var deleted = await _client.ClearHistoryAsync();
+            ShowToast($"已清空 {deleted} 条历史记录");
         }
-
-        // 清理默认截图目录中的所有截图文件
-        var defaultScreenshotDir = Path.Combine(AppConfig.DataDir, "screenshots");
-        if (Directory.Exists(defaultScreenshotDir))
+        catch (Exception ex)
         {
-            foreach (var f in Directory.GetFiles(defaultScreenshotDir, "*.png"))
-                SafeDelete(f);
+            MessageBox.Show($"清空历史失败: {ex.Message}", "AskShot",
+                MessageBoxButton.OK, MessageBoxImage.Error);
         }
-
-        // 清理用户自定义截图目录中的所有截图文件（与默认目录不同时）
-        if (_config.Data.SaveScreenshots && !string.IsNullOrEmpty(_config.Data.ScreenshotPath))
-        {
-            var customDir = _config.Data.ScreenshotPath;
-            if (Path.GetFullPath(customDir) != Path.GetFullPath(defaultScreenshotDir)
-                && Directory.Exists(customDir))
-            {
-                foreach (var f in Directory.GetFiles(customDir, "*.png"))
-                    SafeDelete(f);
-            }
-        }
-
-        ShowToast("已清空所有历史记录");
-    }
-
-    private static void SafeDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); }
-        catch { /* 跳过无法删除的文件 */ }
     }
 
     private void OpenDataDir_Click(object sender, RoutedEventArgs e)

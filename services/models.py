@@ -33,6 +33,8 @@ class AnalyzeResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str
+    service: str = "askshot"
+    instance_id: str = ""
 
 
 class HistoryItem(BaseModel):

@@ -14,21 +14,29 @@ public class InferenceClient : IDisposable
     private readonly HttpClient _http;
     private static readonly string BaseUrl = $"http://127.0.0.1:{AppConfig.ServicePort}";
 
-    public InferenceClient()
+    private readonly string _expectedInstanceId;
+
+    public InferenceClient(string serviceToken, string expectedInstanceId)
     {
+        _expectedInstanceId = expectedInstanceId;
         _http = new HttpClient
         {
             BaseAddress = new Uri(BaseUrl),
             Timeout = TimeSpan.FromSeconds(60),
         };
+        _http.DefaultRequestHeaders.Add("X-AskShot-Token", serviceToken);
     }
 
     public async Task<bool> IsHealthy()
     {
         try
         {
-            var resp = await _http.GetAsync("/health");
-            return resp.IsSuccessStatusCode;
+            using var resp = await _http.GetAsync("/health");
+            if (!resp.IsSuccessStatusCode) return false;
+            var health = await resp.Content.ReadFromJsonAsync<ServiceHealth>();
+            return health?.Status == "ok"
+                && health.Service == "askshot"
+                && health.InstanceId == _expectedInstanceId;
         }
         catch { return false; }
     }
@@ -102,6 +110,14 @@ public class InferenceClient : IDisposable
             JsonOptions);
     }
 
+    public async Task<int> ClearHistoryAsync()
+    {
+        using var resp = await _http.PostAsync("/history/clear", null);
+        await EnsureSuccessWithBody(resp);
+        var result = await resp.Content.ReadFromJsonAsync<JsonElement>();
+        return result.GetProperty("deleted").GetInt32();
+    }
+
     public async Task<bool> ToggleFavoriteAsync(string recordId)
     {
         var escaped = Uri.EscapeDataString(recordId);
@@ -151,6 +167,14 @@ public class ApiConnectionTestResult
 {
     public bool Ok { get; set; }
     public string Message { get; set; } = "";
+}
+
+public class ServiceHealth
+{
+    public string Status { get; set; } = "";
+    public string Service { get; set; } = "";
+    [JsonPropertyName("instance_id")]
+    public string InstanceId { get; set; } = "";
 }
 
 public class HistoryEntry

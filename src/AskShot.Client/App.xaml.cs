@@ -11,6 +11,9 @@ namespace AskShot.Client;
 
 public partial class App : Application
 {
+    private readonly string _serviceToken = Convert.ToHexString(
+        System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+    private readonly string _serviceInstanceId = Guid.NewGuid().ToString("N");
     private PythonServiceManager? _pythonService;
     private HotkeyService? _hotkeyService;
     private ScreenCaptureService _captureService = null!;
@@ -48,7 +51,7 @@ public partial class App : Application
 
         _config = AppConfig.Load();
         _captureService = new ScreenCaptureService();
-        _inferenceClient = new InferenceClient();
+        _inferenceClient = new InferenceClient(_serviceToken, _serviceInstanceId);
 
         _hostWindow = new Window
         {
@@ -73,6 +76,8 @@ public partial class App : Application
                 serviceDir ?? baseDir,
                 AppConfig.DataDir,
                 AppConfig.LogsDir,
+                _serviceToken,
+                _serviceInstanceId,
                 serviceExe);
             try { await _pythonService.StartAsync(); }
             catch (Exception ex) { WriteLog($"[Python] {ex}"); }
@@ -213,7 +218,8 @@ public partial class App : Application
             ? Path.Combine(AppConfig.DataDir, "screenshots")
             : _config.Data.ScreenshotPath;
         Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, $"{DateTime.Now:yyyy-MM-dd_HHmmss}_{hash}.png");
+        var path = Path.Combine(dir,
+            $"{DateTime.Now:yyyy-MM-dd_HHmmss_fff}_{hash}_{Guid.NewGuid():N}.png");
         await Task.Run(() =>
         {
             using var ms = new FileStream(path, FileMode.Create);
@@ -309,15 +315,17 @@ public partial class App : Application
             serviceDir ?? baseDir,
             AppConfig.DataDir,
             AppConfig.LogsDir,
+            _serviceToken,
+            _serviceInstanceId,
             serviceExe);
         await _pythonService.StartAsync();
     }
 
     private static string ComputeHash(string input)
     {
-        var hash = System.Security.Cryptography.MD5.HashData(
+        var hash = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(input));
-        return Convert.ToHexString(hash)[..8].ToLowerInvariant();
+        return Convert.ToHexString(hash)[..16].ToLowerInvariant();
     }
 
     private void ExitApplication()

@@ -5,6 +5,7 @@ No database, no Docker, no OCR engine. Just Python.
 """
 
 from contextlib import asynccontextmanager
+import hmac
 import os
 from pathlib import Path
 import sys
@@ -13,7 +14,8 @@ SERVICE_DIR = Path(__file__).resolve().parent
 if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 import uvicorn
 
 from models import (
@@ -26,6 +28,8 @@ from history import HistoryStore
 
 vlm_proxy: VlmProxy | None = None
 history_store: HistoryStore | None = None
+SERVICE_TOKEN = os.environ.get("ASKSHOT_SERVICE_TOKEN", "")
+SERVICE_INSTANCE_ID = os.environ.get("ASKSHOT_INSTANCE_ID", "development")
 
 
 @asynccontextmanager
@@ -41,17 +45,31 @@ async def lifespan(app: FastAPI):
     port = int(os.environ.get("ASKSHOT_PORT", "8900"))
     print(f"[AskShot] Ready on :{port}")
 
-    yield
-
-    print("[AskShot] Shutting down...")
+    try:
+        yield
+    finally:
+        print("[AskShot] Shutting down...")
+        await vlm_proxy.close()
 
 
 app = FastAPI(title="AskShot", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def authenticate_local_client(request: Request, call_next):
+    if SERVICE_TOKEN:
+        supplied = request.headers.get("X-AskShot-Token", "")
+        if not hmac.compare_digest(supplied, SERVICE_TOKEN):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid AskShot service token"},
+            )
+    return await call_next(request)
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health():
-    return HealthResponse(status="ok")
+    return HealthResponse(status="ok", instance_id=SERVICE_INSTANCE_ID)
 
 
 @app.post("/analyze", response_model=AnalyzeResponse)
@@ -107,6 +125,13 @@ async def search_history(request: SearchRequest):
     if not history_store:
         raise HTTPException(503)
     return {"results": history_store.search(request.query, request.limit)}
+
+
+@app.post("/history/clear")
+async def clear_history():
+    if not history_store:
+        raise HTTPException(503)
+    return {"deleted": history_store.clear(), "status": "ok"}
 
 
 @app.post("/history/favorite/{record_id}")
