@@ -3,24 +3,40 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Text.RegularExpressions;
+using AskShot.Client.Models;
 
 namespace AskShot.Client.Views;
 
 public partial class ResultPopup : Window
 {
     private bool _pinned;
+    private int _requestVersion;
+    private CancellationTokenSource? _analysisCancellation;
+    private string _textBeforePendingFollowUp = "";
+    private Button[] _taskButtons = [];
 
     public bool IsPinned => _pinned;
 
     public string CurrentAnswer { get; private set; } = "";
+    public string CurrentTaskType { get; private set; } = AnalysisTasks.Explain;
 
     /// <summary>Popup 持有的截图 base64，追问题时使用，不受全局字段覆盖影响。</summary>
     public string? ImageBase64 { get; set; }
+    public string ImageHash { get; set; } = "";
+    public BitmapSource? CapturedImage { get; set; }
+    public string? ScreenshotPath { get; set; }
 
     public ResultPopup()
     {
         InitializeComponent();
+        _taskButtons =
+        [
+            ExplainButton, TranslateButton, SummarizeButton,
+            CodeButton, ErrorButton, StepsButton,
+        ];
+        UpdateTaskVisuals(AnalysisTasks.Explain);
         QuestionBox.TextChanged += (_, _) =>
         {
             PlaceholderText.Visibility = string.IsNullOrEmpty(QuestionBox.Text)
@@ -28,66 +44,140 @@ public partial class ResultPopup : Window
         };
     }
 
-    public void ShowLoading(Point cursorPos)
+    public (int Version, CancellationToken Token) BeginTask(
+        string taskType, Point? cursorPos = null)
     {
-        LoadingPanel.Visibility = Visibility.Visible;
-        ResultText.Visibility = Visibility.Collapsed;
+        if (!AnalysisTasks.IsValid(taskType))
+            taskType = AnalysisTasks.Explain;
 
+        var request = StartRequest();
+        CurrentTaskType = taskType;
+        CurrentAnswer = "";
+        UpdateTaskVisuals(taskType);
+        LoadingPanel.Visibility = Visibility.Visible;
+        ResultPanel.Visibility = Visibility.Collapsed;
+        TaskNoticeBar.Visibility = Visibility.Collapsed;
+        ResultText.Clear();
+        QuestionBox.IsEnabled = false;
+        AskButton.IsEnabled = false;
+
+        if (!IsVisible)
+            ShowPopup(cursorPos);
+
+        return request;
+    }
+
+    public bool TryShowTaskResult(
+        int version, string text, string? effectiveTask = null, string? notice = null)
+    {
+        if (version != _requestVersion || !IsLoaded) return false;
+
+        if (effectiveTask != null && AnalysisTasks.IsValid(effectiveTask))
+        {
+            CurrentTaskType = effectiveTask;
+            UpdateTaskVisuals(effectiveTask);
+        }
+
+        var cleaned = CleanDisplayText(text);
+        CurrentAnswer = cleaned;
+        ResultText.Text = cleaned;
+        TaskNoticeText.Text = notice ?? "";
+        TaskNoticeBar.Visibility = string.IsNullOrWhiteSpace(notice)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+
+        LoadingPanel.Visibility = Visibility.Collapsed;
+        ResultPanel.Visibility = Visibility.Visible;
+        QuestionBox.IsEnabled = true;
+        AskButton.IsEnabled = true;
+        return true;
+    }
+
+    private void ShowPopup(Point? cursorPos)
+    {
         double w = double.IsNaN(Width) ? 430 : Width;
-        double h = double.IsNaN(Height) ? 320 : Height;
+        double h = double.IsNaN(Height) ? 368 : Height;
         double workRight = SystemParameters.WorkArea.Right;
         double workBottom = SystemParameters.WorkArea.Bottom;
 
         Left = workRight - w - 16;
         Top = workBottom - h - 16;
 
-        // Fade in over 200ms
         Opacity = 0;
         Show();
         Activate();
 
-        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200));
-        fade.EasingFunction = new QuadraticEase();
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new QuadraticEase(),
+        };
         BeginAnimation(OpacityProperty, fade);
     }
 
-    public void ShowResult(string text, Point cursorPos)
+    public (int Version, CancellationToken Token) BeginFollowUp(string question)
     {
-        var cleaned = CleanDisplayText(text);
-        CurrentAnswer = cleaned;
-        ResultText.Text = cleaned;
-
-        LoadingPanel.Visibility = Visibility.Collapsed;
-        ResultText.Visibility = Visibility.Visible;
-
-        double w = double.IsNaN(Width) ? 430 : Width;
-        double h = double.IsNaN(Height) ? 320 : Height;
-        double workRight = SystemParameters.WorkArea.Right;
-        double workBottom = SystemParameters.WorkArea.Bottom;
-
-        Left = workRight - w - 16;
-        Top = workBottom - h - 16;
-
-        Show();
-        Activate();
-        QuestionBox.Focus();
+        var request = StartRequest();
+        _textBeforePendingFollowUp = ResultText.Text.TrimEnd();
+        ResultText.Text = $"{_textBeforePendingFollowUp}\n\n{question}\n分析中...";
+        ResultText.ScrollToEnd();
+        QuestionBox.IsEnabled = false;
+        AskButton.IsEnabled = false;
+        return request;
     }
 
-    public void AppendFollowUp(string text, string question)
+    public event EventHandler<string>? FollowUpAsked;
+    public event EventHandler<string>? TaskRequested;
+
+    public bool TryAppendFollowUp(int version, string text, string question)
     {
+        if (version != _requestVersion || !IsLoaded) return false;
+
         var cleaned = CleanDisplayText(text, question);
         CurrentAnswer = cleaned;
-        ResultText.Text += $"\n\n{question}\n{cleaned}";
+        ResultText.Text = $"{_textBeforePendingFollowUp}\n\n{question}\n{cleaned}";
         ResultText.ScrollToEnd();
+        QuestionBox.IsEnabled = true;
+        AskButton.IsEnabled = true;
+        QuestionBox.Focus();
+        return true;
     }
 
-    // Follow-up question event
-    public event EventHandler<string>? FollowUpAsked;
-
-    public void ShowLoadingForQuestion(string question)
+    private (int Version, CancellationToken Token) StartRequest()
     {
-        ResultText.Text += "\n\n分析中...";
-        ResultText.ScrollToEnd();
+        _analysisCancellation?.Cancel();
+        _analysisCancellation?.Dispose();
+        _analysisCancellation = new CancellationTokenSource();
+        return (++_requestVersion, _analysisCancellation.Token);
+    }
+
+    private void UpdateTaskVisuals(string taskType)
+    {
+        TaskTitleText.Text = AnalysisTasks.Label(taskType);
+        LoadingText.Text = AnalysisTasks.LoadingText(taskType);
+
+        foreach (var button in _taskButtons)
+        {
+            var isActive = string.Equals(button.Tag?.ToString(), taskType,
+                StringComparison.Ordinal);
+            if (isActive)
+            {
+                button.SetResourceReference(BackgroundProperty, "BrandBrush");
+                button.Foreground = Brushes.White;
+                button.SetResourceReference(BorderBrushProperty, "BrandBrush");
+            }
+            else
+            {
+                button.Background = Brushes.Transparent;
+                button.SetResourceReference(ForegroundProperty, "MutedForegroundBrush");
+                button.BorderBrush = Brushes.Transparent;
+            }
+        }
+    }
+
+    private void Task_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string taskType })
+            TaskRequested?.Invoke(this, taskType);
     }
 
     private void AskFollowUp_Click(object sender, RoutedEventArgs e)
@@ -129,6 +219,15 @@ public partial class ResultPopup : Window
     private void Close_Click(object sender, RoutedEventArgs e)
     {
         Close();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _analysisCancellation?.Cancel();
+        _analysisCancellation?.Dispose();
+        _analysisCancellation = null;
+        CapturedImage = null;
+        base.OnClosed(e);
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e)

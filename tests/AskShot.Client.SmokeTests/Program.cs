@@ -19,4 +19,10 @@ if (!SecretProtector.TryUnprotect(protectedSecret, out var unprotectedSecret)
     || unprotectedSecret != "test-api-key")
     throw new InvalidOperationException("DPAPI round-trip failed");
 
+if (AnalysisTasks.All.Count != 6 ||
+    AnalysisTasks.Label(AnalysisTasks.Error) != "报错" ||
+    !AnalysisTasks.IsValid(AnalysisTasks.Translate) ||
+    AnalysisTasks.IsValid("unknown"))
+    throw new InvalidOperationException("Analysis task metadata is invalid");
+
 Console.WriteLine("AskShot.Client smoke tests passed.");

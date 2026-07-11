@@ -24,7 +24,6 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private HistoryWindow? _historyWindow;
     private Window? _hostWindow;
-    private string _lastImageBase64 = "";
     private bool _isCapturing;
 
     protected override async void OnStartup(StartupEventArgs e)
@@ -132,7 +131,6 @@ public partial class App : Application
             // so no coordinate-system mismatch.
             var captured = _captureService.Crop(fullScreen, rx, ry, rw, rh);
             var base64 = _captureService.ToBase64Png(captured);
-            _lastImageBase64 = base64;
 
             // 自动复制截图到剪贴板，方便用户直接粘贴
             try
@@ -157,32 +155,18 @@ public partial class App : Application
 
             if (_currentPopup is { IsPinned: false })
                 _currentPopup.Close();
-            _currentPopup = new ResultPopup { ImageBase64 = base64 };
+            _currentPopup = new ResultPopup
+            {
+                ImageBase64 = base64,
+                ImageHash = ComputeHash(base64),
+                CapturedImage = captured,
+            };
             _currentPopup.FollowUpAsked += OnFollowUp;
-            _currentPopup.ShowLoading(new Point(cursorPt.X, cursorPt.Y));
-
-            if (await _inferenceClient.IsHealthy())
-            {
-                var result = await _inferenceClient.AnalyzeAsync(base64, llmConfig: _config.Llm);
-                if (result != null)
-                {
-                    _currentPopup.ShowResult(result.Summary, new Point(cursorPt.X, cursorPt.Y));
-                    var hash = ComputeHash(base64[..Math.Min(100, base64.Length)]);
-                    string? screenshotPath = null;
-                    if (_config.Data.SaveScreenshots)
-                        screenshotPath = await SaveScreenshot(captured, hash);
-                    await _inferenceClient.SaveHistoryAsync(
-                        result.Summary,
-                        screenshotPath: screenshotPath,
-                        imageHash: hash);
-                }
-            }
-            else
-            {
-                _currentPopup.ShowResult(
-                    "Python 服务未运行。",
-                    new Point(cursorPt.X, cursorPt.Y));
-            }
+            _currentPopup.TaskRequested += OnTaskRequested;
+            await RunTaskAsync(
+                _currentPopup,
+                AnalysisTasks.Explain,
+                new Point(cursorPt.X, cursorPt.Y));
         }
         catch (Exception ex)
         {
@@ -196,27 +180,106 @@ public partial class App : Application
 
     private async void OnFollowUp(object? sender, string question)
     {
-        if (_currentPopup == null) return;
-        var imageBase64 = _currentPopup.ImageBase64;
+        if (sender is not ResultPopup popup) return;
+        var imageBase64 = popup.ImageBase64;
         if (imageBase64 == null) return;
-        if (_inferenceClient != null && await _inferenceClient.IsHealthy())
+
+        var request = popup.BeginFollowUp(question);
+        try
         {
+            if (!await _inferenceClient.IsHealthy())
+            {
+                popup.TryAppendFollowUp(
+                    request.Version, "Python 服务未运行。", question);
+                return;
+            }
+
             var latestConfig = AppConfig.Load();
-            _currentPopup.ShowLoadingForQuestion(question);
             var result = await _inferenceClient.AnalyzeAsync(
                 imageBase64,
                 userQuestion: question,
-                previousAnswer: _currentPopup.CurrentAnswer,
-                llmConfig: latestConfig.Llm);
-            if (result != null) _currentPopup.AppendFollowUp(result.Summary, question);
+                previousAnswer: popup.CurrentAnswer,
+                llmConfig: latestConfig.Llm,
+                taskType: popup.CurrentTaskType,
+                cancellationToken: request.Token);
+            if (result != null)
+                popup.TryAppendFollowUp(request.Version, result.Summary, question);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer task or follow-up superseded this request.
+        }
+        catch (Exception ex)
+        {
+            popup.TryAppendFollowUp(request.Version, $"请求失败：{ex.Message}", question);
         }
     }
 
-    private async Task<string> SaveScreenshot(BitmapSource bitmap, string hash)
+    private async void OnTaskRequested(object? sender, string taskType)
     {
-        var dir = string.IsNullOrEmpty(_config.Data.ScreenshotPath)
+        if (sender is ResultPopup popup)
+            await RunTaskAsync(popup, taskType);
+    }
+
+    private async Task RunTaskAsync(
+        ResultPopup popup, string taskType, Point? initialPosition = null)
+    {
+        var request = popup.BeginTask(taskType, initialPosition);
+        try
+        {
+            if (!await _inferenceClient.IsHealthy())
+            {
+                popup.TryShowTaskResult(request.Version, "Python 服务未运行。");
+                return;
+            }
+
+            var latestConfig = AppConfig.Load();
+            var result = await _inferenceClient.AnalyzeAsync(
+                popup.ImageBase64 ?? "",
+                llmConfig: latestConfig.Llm,
+                taskType: taskType,
+                cancellationToken: request.Token);
+            if (result == null ||
+                !popup.TryShowTaskResult(
+                    request.Version,
+                    result.Summary,
+                    result.EffectiveTask,
+                    result.Notice))
+                return;
+
+            string? historyScreenshotPath = null;
+            if (latestConfig.Data.SaveScreenshots &&
+                popup.ScreenshotPath == null && popup.CapturedImage != null)
+            {
+                historyScreenshotPath = await SaveScreenshot(
+                    popup.CapturedImage, popup.ImageHash, latestConfig);
+                popup.ScreenshotPath = historyScreenshotPath;
+                popup.CapturedImage = null;
+            }
+
+            await _inferenceClient.SaveHistoryAsync(
+                result.Summary,
+                screenshotPath: historyScreenshotPath,
+                imageHash: popup.ImageHash,
+                taskType: result.EffectiveTask,
+                requestedTask: result.RequestedTask);
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer task superseded this request.
+        }
+        catch (Exception ex)
+        {
+            popup.TryShowTaskResult(request.Version, $"请求失败：{ex.Message}");
+        }
+    }
+
+    private static async Task<string> SaveScreenshot(
+        BitmapSource bitmap, string hash, AppConfig config)
+    {
+        var dir = string.IsNullOrEmpty(config.Data.ScreenshotPath)
             ? Path.Combine(AppConfig.DataDir, "screenshots")
-            : _config.Data.ScreenshotPath;
+            : config.Data.ScreenshotPath;
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir,
             $"{DateTime.Now:yyyy-MM-dd_HHmmss_fff}_{hash}_{Guid.NewGuid():N}.png");

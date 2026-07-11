@@ -48,7 +48,9 @@ public class InferenceClient : IDisposable
         string imageBase64,
         string? userQuestion = null,
         string? previousAnswer = null,
-        LlmConfig? llmConfig = null)
+        LlmConfig? llmConfig = null,
+        string taskType = AnalysisTasks.Explain,
+        CancellationToken cancellationToken = default)
     {
         llmConfig ??= new LlmConfig();
         var payload = new
@@ -56,12 +58,15 @@ public class InferenceClient : IDisposable
             image_base64 = imageBase64,
             user_question = userQuestion,
             previous_answer = previousAnswer,
+            task_type = taskType,
             api_config = ToApiConfigPayload(llmConfig),
         };
 
-        var resp = await _http.PostAsJsonAsync("/analyze", payload);
+        using var resp = await _http.PostAsJsonAsync(
+            "/analyze", payload, cancellationToken);
         await EnsureSuccessWithBody(resp);
-        return await resp.Content.ReadFromJsonAsync<AnalyzeResult>();
+        return await resp.Content.ReadFromJsonAsync<AnalyzeResult>(
+            cancellationToken: cancellationToken);
     }
 
     public async Task<ApiConnectionTestResult?> TestLlmConnectionAsync(LlmConfig llmConfig)
@@ -76,7 +81,9 @@ public class InferenceClient : IDisposable
 
     public async Task<string?> SaveHistoryAsync(
         string analysis, string userQuestion = "",
-        string? screenshotPath = null, string imageHash = "")
+        string? screenshotPath = null, string imageHash = "",
+        string taskType = AnalysisTasks.Explain,
+        string? requestedTask = null)
     {
         var resp = await _http.PostAsJsonAsync("/history/save", new
         {
@@ -84,6 +91,8 @@ public class InferenceClient : IDisposable
             user_question = userQuestion,
             screenshot_path = screenshotPath,
             image_hash = imageHash,
+            task_type = taskType,
+            requested_task = requestedTask ?? taskType,
         });
         resp.EnsureSuccessStatusCode();
         var result = await resp.Content.ReadFromJsonAsync<JsonElement>();
@@ -161,6 +170,11 @@ public class InferenceClient : IDisposable
 public class AnalyzeResult
 {
     public string Summary { get; set; } = "";
+    [JsonPropertyName("requested_task")]
+    public string RequestedTask { get; set; } = AnalysisTasks.Explain;
+    [JsonPropertyName("effective_task")]
+    public string EffectiveTask { get; set; } = AnalysisTasks.Explain;
+    public string? Notice { get; set; }
 }
 
 public class ApiConnectionTestResult
@@ -195,4 +209,8 @@ public class HistoryEntry
     public List<string> Tags { get; set; } = [];
     [JsonPropertyName("is_favorite")]
     public bool IsFavorite { get; set; }
+    [JsonPropertyName("task_type")]
+    public string TaskType { get; set; } = AnalysisTasks.Explain;
+    [JsonPropertyName("requested_task")]
+    public string RequestedTask { get; set; } = AnalysisTasks.Explain;
 }

@@ -6,10 +6,20 @@
         Topmost="True"
         ShowInTaskbar="False"
         Background="Transparent"
-        Width="430" Height="320"
+        Width="430" Height="368"
         ResizeMode="NoResize"
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         KeyDown="Window_KeyDown">
+    <Window.Resources>
+        <Style x:Key="TaskButtonStyle" TargetType="Button" BasedOn="{StaticResource GhostButton}">
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+        </Style>
+    </Window.Resources>
     <Border Background="{DynamicResource BackgroundBrush}"
             CornerRadius="{DynamicResource RadiusLg}"
             BorderBrush="{DynamicResource BorderBrush}"
@@ -20,13 +30,14 @@
         <Grid Margin="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- ── Header ─────────────────────────────────────── -->
             <Grid>
-                <TextBlock Text="解释"
+                <TextBlock x:Name="TaskTitleText" Text="解释"
                            FontFamily="{DynamicResource SerifFont}"
                            Foreground="{DynamicResource ForegroundBrush}"
                            FontSize="15"
@@ -48,8 +59,30 @@
                 </StackPanel>
             </Grid>
 
+            <!-- ── Quick tasks ────────────────────────────────── -->
+            <UniformGrid Grid.Row="1" Columns="6" Margin="-2,10,-2,0">
+                <Button x:Name="ExplainButton" Content="解释" Tag="explain"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="解释截图内容"/>
+                <Button x:Name="TranslateButton" Content="翻译" Tag="translate"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="翻译截图文字"/>
+                <Button x:Name="SummarizeButton" Content="总结" Tag="summarize"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="提炼重点信息"/>
+                <Button x:Name="CodeButton" Content="代码" Tag="code"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="提取并解释代码"/>
+                <Button x:Name="ErrorButton" Content="报错" Tag="error"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="分析错误并给出修复方法"/>
+                <Button x:Name="StepsButton" Content="步骤" Tag="steps"
+                        Style="{StaticResource TaskButtonStyle}"
+                        Click="Task_Click" ToolTip="整理可执行步骤"/>
+            </UniformGrid>
+
             <!-- ── Body ───────────────────────────────────────── -->
-            <Grid Grid.Row="1" Margin="0,12,0,8">
+            <Grid Grid.Row="2" Margin="0,12,0,8">
                 <!-- Loading State -->
                 <StackPanel x:Name="LoadingPanel" VerticalAlignment="Center"
                             HorizontalAlignment="Center" Visibility="Collapsed">
@@ -78,30 +111,48 @@
                             </Ellipse.Triggers>
                         </Ellipse>
                     </Grid>
-                    <TextBlock Text="思考中..."
+                    <TextBlock x:Name="LoadingText" Text="正在解释..."
                                Foreground="{DynamicResource MutedForegroundBrush}"
                                FontSize="14" HorizontalAlignment="Center"/>
                 </StackPanel>
                 <!-- Result State -->
-                <TextBox x:Name="ResultText"
-                         Foreground="{DynamicResource ForegroundBrush}"
-                         FontSize="14"
-                         FontFamily="{DynamicResource SansFont}"
-                         TextWrapping="Wrap"
-                         AcceptsReturn="True"
-                         VerticalScrollBarVisibility="Auto"
-                         IsReadOnly="True"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Padding="0"
-                         MinHeight="0"
-                         VerticalContentAlignment="Top"
-                         Text=""
-                         Visibility="Collapsed"/>
+                <Grid x:Name="ResultPanel" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <Border x:Name="TaskNoticeBar"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource BrandLightBrush}"
+                            CornerRadius="{DynamicResource RadiusSm}"
+                            Padding="9,7"
+                            Margin="0,0,0,8">
+                        <TextBlock x:Name="TaskNoticeText"
+                                   Foreground="{DynamicResource BrandBrush}"
+                                   FontFamily="{DynamicResource SansFont}"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"/>
+                    </Border>
+                    <TextBox x:Name="ResultText"
+                             Grid.Row="1"
+                             Foreground="{DynamicResource ForegroundBrush}"
+                             FontSize="14"
+                             FontFamily="{DynamicResource SansFont}"
+                             TextWrapping="Wrap"
+                             AcceptsReturn="True"
+                             VerticalScrollBarVisibility="Auto"
+                             IsReadOnly="True"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="0"
+                             MinHeight="0"
+                             VerticalContentAlignment="Top"
+                             Text=""/>
+                </Grid>
             </Grid>
 
             <!-- ── Follow-up Bar ─────────────────────────────── -->
-            <Border Grid.Row="2"
+            <Border Grid.Row="3"
                     Background="{DynamicResource PopoverBackgroundBrush}"
                     CornerRadius="{DynamicResource RadiusSm}"
                     BorderBrush="{DynamicResource BorderBrush}"
@@ -133,7 +184,7 @@
                                  Text="" ToolTip="继续追问"/>
                     </Grid>
 
-                    <Button Grid.Column="1" Content="Ask"
+                    <Button x:Name="AskButton" Grid.Column="1" Content="发送"
                             Style="{StaticResource PrimaryButton}"
                             Width="48" Height="34"
                             Margin="4,0,0,0"
