@@ -16,6 +16,7 @@ public partial class ResultPopup : Window
     private CancellationTokenSource? _analysisCancellation;
     private string _textBeforePendingFollowUp = "";
     private Button[] _taskButtons = [];
+    private readonly CanonicalExplainCache _explainCache = new();
 
     public bool IsPinned => _pinned;
 
@@ -79,6 +80,7 @@ public partial class ResultPopup : Window
         }
 
         var cleaned = CleanDisplayText(text);
+        cleaned = _explainCache.Resolve(cleaned, effectiveTask ?? CurrentTaskType);
         CurrentAnswer = cleaned;
         ResultText.Text = cleaned;
         TaskNoticeText.Text = notice ?? "";
@@ -91,6 +93,12 @@ public partial class ResultPopup : Window
         QuestionBox.IsEnabled = true;
         AskButton.IsEnabled = true;
         return true;
+    }
+
+    public bool TryShowCachedExplain(int version)
+    {
+        return _explainCache.TryGet(out var answer) &&
+            TryShowTaskResult(version, answer, AnalysisTasks.Explain);
     }
 
     private void ShowPopup(Point? cursorPos)

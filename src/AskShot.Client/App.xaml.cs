@@ -225,6 +225,10 @@ public partial class App : Application
         ResultPopup popup, string taskType, Point? initialPosition = null)
     {
         var request = popup.BeginTask(taskType, initialPosition);
+        if (taskType == AnalysisTasks.Explain &&
+            popup.TryShowCachedExplain(request.Version))
+            return;
+
         try
         {
             if (!await _inferenceClient.IsHealthy())
@@ -247,6 +251,9 @@ public partial class App : Application
                     result.Notice))
                 return;
 
+            // The popup may replace a fallback response with its canonical explanation.
+            var displayedSummary = popup.CurrentAnswer;
+
             string? historyScreenshotPath = null;
             if (latestConfig.Data.SaveScreenshots &&
                 popup.ScreenshotPath == null && popup.CapturedImage != null)
@@ -258,7 +265,7 @@ public partial class App : Application
             }
 
             await _inferenceClient.SaveHistoryAsync(
-                result.Summary,
+                displayedSummary,
                 screenshotPath: historyScreenshotPath,
                 imageHash: popup.ImageHash,
                 taskType: result.EffectiveTask,
