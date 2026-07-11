@@ -64,8 +64,10 @@ public partial class RegionSelector : Window
         RootCanvas.Height = Height;
     }
 
-    private int DipPx(double wpfX) => (int)Math.Round(wpfX * _dpiX);
-    private int DipPy(double wpfY) => (int)Math.Round(wpfY * _dpiY);
+    private int DipPx(double wpfX) => DpiCoordinateMapper.Map(
+        wpfX, RootCanvas.ActualWidth > 0 ? RootCanvas.ActualWidth : Width, _pixelW);
+    private int DipPy(double wpfY) => DpiCoordinateMapper.Map(
+        wpfY, RootCanvas.ActualHeight > 0 ? RootCanvas.ActualHeight : Height, _pixelH);
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
