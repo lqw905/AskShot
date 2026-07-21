@@ -82,6 +82,7 @@ async def analyze(request: AnalyzeRequest):
             image_base64=request.image_base64,
             user_question=request.user_question,
             previous_answer=request.previous_answer,
+            system_prompt=request.system_prompt,
             api_config=request.api_config or ApiConfig(),
         )
     except Exception as ex:
@@ -108,6 +109,8 @@ async def save_history(item: HistoryItem):
         user_question=item.user_question,
         screenshot_path=item.screenshot_path,
         image_hash=item.image_hash,
+        prompt_template_id=item.prompt_template_id,
+        prompt_template_name=item.prompt_template_name,
         tags=item.tags,
     )
     return {"id": record_id, "status": "ok"}

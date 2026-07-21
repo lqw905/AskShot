@@ -110,6 +110,8 @@ public partial class HistoryWindow : Window
 
         if (!string.IsNullOrEmpty(record.UserQuestion))
             sb.AppendLine($"问题：{record.UserQuestion}");
+        if (!string.IsNullOrEmpty(record.PromptTemplateName))
+            sb.AppendLine($"模板：{record.PromptTemplateName}");
 
         sb.AppendLine();
         if (!string.IsNullOrEmpty(record.Analysis))

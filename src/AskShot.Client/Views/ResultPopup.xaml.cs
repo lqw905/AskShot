@@ -3,6 +3,7 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Text.RegularExpressions;
+using AskShot.Client.Models;
 
 namespace AskShot.Client.Views;
 
@@ -12,6 +13,7 @@ public partial class ResultPopup : Window
     private int _requestVersion;
     private CancellationTokenSource? _analysisCancellation;
     private string _textBeforePendingFollowUp = "";
+    private PromptTemplate? _promptTemplate;
 
     public bool IsPinned => _pinned;
 
@@ -22,6 +24,16 @@ public partial class ResultPopup : Window
     public string ImageHash { get; set; } = "";
     public BitmapSource? CapturedImage { get; set; }
     public string? ScreenshotPath { get; set; }
+    public PromptTemplate? PromptTemplate
+    {
+        get => _promptTemplate;
+        set
+        {
+            _promptTemplate = value;
+            if (PromptTemplateText != null)
+                PromptTemplateText.Text = value == null ? "" : $"模板：{value.Name}";
+        }
+    }
 
     public ResultPopup()
     {

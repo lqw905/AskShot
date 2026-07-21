@@ -13,8 +13,12 @@ public partial class MainWindow : Window
 {
     private readonly InferenceClient _client;
     private readonly AppConfig _config;
+    private readonly PromptTemplateStore _promptTemplateStore = new();
     private readonly UpdateService _updateService = new();
     private CancellationTokenSource? _updateCancellation;
+    private List<PromptTemplate> _promptTemplates = [];
+    private PromptTemplate? _selectedPromptTemplate;
+    private bool _loadingPromptUi;
 
     public event Action? ConfigSaved;
     public event Func<Task>? RestartRequested;
@@ -48,6 +52,7 @@ public partial class MainWindow : Window
         TxtRetentionDays.Text = _config.Data.HistoryRetentionDays.ToString();
 
         ChkSaveScreenshots.IsChecked = _config.Data.SaveScreenshots;
+        LoadPromptTemplatesToUi();
     }
 
     private void SaveConfigFromUi()
@@ -64,6 +69,8 @@ public partial class MainWindow : Window
         _config.Hotkeys.CaptureAndAnalyze = string.IsNullOrWhiteSpace(TxtHotkey.Text)
             ? "Ctrl+Shift+A"
             : TxtHotkey.Text.Trim();
+        if (CmbPromptTemplates?.SelectedItem is PromptTemplate selectedPrompt)
+            _config.Prompt.SelectedTemplateId = selectedPrompt.Id;
 
         _config.Save();
         ConfigSaved?.Invoke();
@@ -141,6 +148,153 @@ public partial class MainWindow : Window
     {
         SaveConfigFromUi();
         ShowToast("设置已保存");
+    }
+
+    private void LoadPromptTemplatesToUi(string? selectedId = null)
+    {
+        _loadingPromptUi = true;
+        try
+        {
+            _promptTemplates = _promptTemplateStore.LoadTemplates();
+            CmbPromptTemplates.ItemsSource = null;
+            CmbPromptTemplates.ItemsSource = _promptTemplates;
+
+            selectedId ??= _config.Prompt.SelectedTemplateId;
+            var selected = _promptTemplates.FirstOrDefault(
+                    t => string.Equals(t.Id, selectedId, StringComparison.OrdinalIgnoreCase))
+                ?? _promptTemplates.First(t => t.Id == PromptTemplateStore.DefaultTemplateId);
+
+            CmbPromptTemplates.SelectedItem = selected;
+            ApplyPromptTemplateToEditor(selected);
+        }
+        finally
+        {
+            _loadingPromptUi = false;
+        }
+    }
+
+    private void ApplyPromptTemplateToEditor(PromptTemplate template)
+    {
+        _selectedPromptTemplate = template;
+        TxtPromptName.Text = template.Name;
+        TxtSystemPrompt.Text = template.SystemPrompt;
+
+        var editable = !template.IsBuiltin;
+        TxtPromptName.IsReadOnly = !editable;
+        TxtSystemPrompt.IsReadOnly = !editable;
+        BtnSavePrompt.IsEnabled = editable;
+        BtnDeletePrompt.IsEnabled = editable;
+        BtnRestoreDefaultPrompt.IsEnabled = template.Id != PromptTemplateStore.DefaultTemplateId;
+        LblPromptTemplateState.Text = editable ? "自定义模板" : "默认模板只读";
+    }
+
+    private void PromptTemplate_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (CmbPromptTemplates.SelectedItem is not PromptTemplate template)
+            return;
+
+        ApplyPromptTemplateToEditor(template);
+        if (_loadingPromptUi)
+            return;
+
+        _config.Prompt.SelectedTemplateId = template.Id;
+        _config.Save();
+        ConfigSaved?.Invoke();
+    }
+
+    private void NewPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var template = _promptTemplateStore.CreateTemplate(
+                "未命名模板",
+                "请根据截图内容完成分析，使用中文，直接给出结论和必要依据。");
+            SelectPromptTemplate(template.Id);
+            ShowToast("已新建模板");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"新建模板失败：{ex.Message}", "AskShot",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void CopyPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedPromptTemplate == null) return;
+
+        try
+        {
+            var template = _promptTemplateStore.CopyTemplate(_selectedPromptTemplate);
+            SelectPromptTemplate(template.Id);
+            ShowToast("已复制模板");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"复制模板失败：{ex.Message}", "AskShot",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void SavePrompt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedPromptTemplate == null || _selectedPromptTemplate.IsBuiltin)
+            return;
+
+        try
+        {
+            var template = _selectedPromptTemplate.Clone();
+            template.Name = TxtPromptName.Text;
+            template.SystemPrompt = TxtSystemPrompt.Text;
+            var saved = _promptTemplateStore.SaveTemplate(template);
+            SelectPromptTemplate(saved.Id);
+            ShowToast("模板已保存");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "保存模板失败",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void DeletePrompt_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedPromptTemplate == null || _selectedPromptTemplate.IsBuiltin)
+            return;
+
+        var result = MessageBox.Show(
+            $"删除模板“{_selectedPromptTemplate.Name}”？",
+            "AskShot",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (result != MessageBoxResult.Yes)
+            return;
+
+        try
+        {
+            _promptTemplateStore.DeleteTemplate(_selectedPromptTemplate.Id);
+            SelectPromptTemplate(PromptTemplateStore.DefaultTemplateId);
+            ShowToast("模板已删除");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"删除模板失败：{ex.Message}", "AskShot",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void RestoreDefaultPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        SelectPromptTemplate(PromptTemplateStore.DefaultTemplateId);
+        ShowToast("已恢复默认提示词");
+    }
+
+    private void SelectPromptTemplate(string templateId)
+    {
+        _config.Prompt.SelectedTemplateId = templateId;
+        _config.Save();
+        LoadPromptTemplatesToUi(templateId);
+        ConfigSaved?.Invoke();
     }
 
     private void BrowseScreenshotPath_Click(object sender, RoutedEventArgs e)

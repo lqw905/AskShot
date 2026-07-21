@@ -30,6 +30,7 @@ SYSTEM_PROMPT = """你是一个截图文字解释器。用户通常框选的是�
 FOLLOWUP_SYSTEM_PROMPT = """你是一个截图问答助手。用户针对刚才看过的截图继续提问，请用简洁、准确的中文直接回答他的问题。不要在开头重复或复述用户的问题，直接给出答案。不要重复解释整张截图，聚焦问题本身。不要使用 Markdown。"""
 
 DEFAULT_FIRST_QUESTION = "请只解释截图中文字的含义，帮助我理解；如果没有文字，再简短描述图片内容。不要使用 Markdown 符号。"
+CUSTOM_TEMPLATE_FIRST_QUESTION = "请根据当前系统提示词分析这张截图。不要使用 Markdown 符号，除非系统提示词明确要求。"
 
 MOCK_RESPONSE = """1. 内容识别：这是一个桌面应用截图，包含界面元素和文字信息。
 
@@ -78,6 +79,7 @@ class VlmProxy:
         image_base64: str,
         user_question: str | None,
         previous_answer: str | None,
+        system_prompt: str | None,
         api_config: ApiConfig,
     ) -> AnalyzeResponse:
         if not api_config.endpoint or api_config.endpoint == "mock":
@@ -88,11 +90,25 @@ class VlmProxy:
             "image_url": {"url": f"data:image/png;base64,{image_base64}"},
         }
 
+        custom_system_prompt = (system_prompt or "").strip()
+        has_custom_prompt = bool(custom_system_prompt)
         is_followup = bool(previous_answer)
-        sys_prompt = FOLLOWUP_SYSTEM_PROMPT if is_followup else SYSTEM_PROMPT
+        if is_followup:
+            sys_prompt = FOLLOWUP_SYSTEM_PROMPT
+            if has_custom_prompt:
+                sys_prompt = (
+                    f"{FOLLOWUP_SYSTEM_PROMPT}\n\n"
+                    f"本次截图最初使用的分析模板：\n{custom_system_prompt}"
+                )
+        else:
+            sys_prompt = custom_system_prompt if has_custom_prompt else SYSTEM_PROMPT
 
         if is_followup:
-            first_text = DEFAULT_FIRST_QUESTION
+            first_text = (
+                CUSTOM_TEMPLATE_FIRST_QUESTION
+                if has_custom_prompt
+                else DEFAULT_FIRST_QUESTION
+            )
             messages = [
                 {"role": "system", "content": sys_prompt},
                 {
@@ -108,7 +124,11 @@ class VlmProxy:
                 },
             ]
         else:
-            first_text = user_question or DEFAULT_FIRST_QUESTION
+            first_text = user_question or (
+                CUSTOM_TEMPLATE_FIRST_QUESTION
+                if has_custom_prompt
+                else DEFAULT_FIRST_QUESTION
+            )
             messages = [
                 {"role": "system", "content": sys_prompt},
                 {

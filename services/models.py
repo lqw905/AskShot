@@ -15,6 +15,9 @@ class AnalyzeRequest(BaseModel):
     image_base64: str
     user_question: str | None = None
     previous_answer: str | None = None
+    system_prompt: str | None = None
+    prompt_template_id: str | None = None
+    prompt_template_name: str | None = None
     api_config: ApiConfig | None = None
 
 
@@ -42,6 +45,8 @@ class HistoryItem(BaseModel):
     user_question: str = ""
     screenshot_path: str | None = None
     image_hash: str = ""
+    prompt_template_id: str = ""
+    prompt_template_name: str = ""
     tags: list[str] = []
 
 

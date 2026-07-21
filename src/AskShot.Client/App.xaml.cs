@@ -18,6 +18,7 @@ public partial class App : Application
     private HotkeyService? _hotkeyService;
     private ScreenCaptureService _captureService = null!;
     private InferenceClient _inferenceClient = null!;
+    private readonly PromptTemplateStore _promptTemplateStore = new();
     private TrayIconService? _trayIcon;
     private AppConfig _config = null!;
     private ResultPopup? _currentPopup;
@@ -113,6 +114,7 @@ public partial class App : Application
         try
         {
             _config = AppConfig.Load();
+            var promptTemplate = _promptTemplateStore.GetSelectedTemplate(_config);
 
             // Single capture: one screenshot is the source of truth.
             var fullScreen = _captureService.CaptureVirtualScreen();
@@ -160,6 +162,7 @@ public partial class App : Application
                 ImageBase64 = base64,
                 ImageHash = ComputeHash(base64),
                 CapturedImage = captured,
+                PromptTemplate = promptTemplate,
             };
             _currentPopup.FollowUpAsked += OnFollowUp;
             await RunAnalysisAsync(
@@ -192,11 +195,14 @@ public partial class App : Application
             }
 
             var latestConfig = AppConfig.Load();
+            var promptTemplate = popup.PromptTemplate
+                ?? _promptTemplateStore.GetSelectedTemplate(latestConfig);
             var result = await _inferenceClient.AnalyzeAsync(
                 imageBase64,
                 userQuestion: question,
                 previousAnswer: popup.CurrentAnswer,
                 llmConfig: latestConfig.Llm,
+                promptTemplate: promptTemplate,
                 cancellationToken: request.Token);
             if (result != null)
                 popup.TryAppendFollowUp(request.Version, result.Summary, question);
@@ -225,9 +231,13 @@ public partial class App : Application
             }
 
             var latestConfig = AppConfig.Load();
+            var promptTemplate = popup.PromptTemplate
+                ?? _promptTemplateStore.GetSelectedTemplate(latestConfig);
+            popup.PromptTemplate = promptTemplate;
             var result = await _inferenceClient.AnalyzeAsync(
                 popup.ImageBase64 ?? "",
                 llmConfig: latestConfig.Llm,
+                promptTemplate: promptTemplate,
                 cancellationToken: request.Token);
             if (result == null ||
                 !popup.TryShowAnalysisResult(request.Version, result.Summary))
@@ -246,7 +256,9 @@ public partial class App : Application
             await _inferenceClient.SaveHistoryAsync(
                 result.Summary,
                 screenshotPath: historyScreenshotPath,
-                imageHash: popup.ImageHash);
+                imageHash: popup.ImageHash,
+                promptTemplateId: promptTemplate.Id,
+                promptTemplateName: promptTemplate.Name);
         }
         catch (OperationCanceledException)
         {

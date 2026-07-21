@@ -61,6 +61,8 @@ class HistoryStore:
         user_question: str = "",
         screenshot_path: Optional[str] = None,
         image_hash: str = "",
+        prompt_template_id: str = "",
+        prompt_template_name: str = "",
         tags: Optional[list[str]] = None,
     ) -> str:
         """Save an analysis record. Returns the record ID."""
@@ -78,6 +80,8 @@ class HistoryStore:
             "analysis": analysis,
             "user_question": user_question,
             "screenshot_path": screenshot_path,
+            "prompt_template_id": prompt_template_id,
+            "prompt_template_name": prompt_template_name,
             "tags": tags or [],
             "is_favorite": False,
         }
@@ -168,6 +172,7 @@ class HistoryStore:
                 f"{data.get('ocr_text', '')} "
                 f"{data.get('analysis', '')} "
                 f"{data.get('user_question', '')}"
+                f" {data.get('prompt_template_name', '')}"
             ).lower()
 
             score = sum(text.count(kw) for kw in keywords)

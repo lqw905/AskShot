@@ -49,14 +49,20 @@ public class InferenceClient : IDisposable
         string? userQuestion = null,
         string? previousAnswer = null,
         LlmConfig? llmConfig = null,
+        PromptTemplate? promptTemplate = null,
         CancellationToken cancellationToken = default)
     {
         llmConfig ??= new LlmConfig();
+        var shouldSendPrompt = promptTemplate is { IsBuiltin: false } &&
+                               !string.IsNullOrWhiteSpace(promptTemplate.SystemPrompt);
         var payload = new
         {
             image_base64 = imageBase64,
             user_question = userQuestion,
             previous_answer = previousAnswer,
+            system_prompt = shouldSendPrompt ? promptTemplate!.SystemPrompt : null,
+            prompt_template_id = promptTemplate?.Id,
+            prompt_template_name = promptTemplate?.Name,
             api_config = ToApiConfigPayload(llmConfig),
         };
 
@@ -79,7 +85,8 @@ public class InferenceClient : IDisposable
 
     public async Task<string?> SaveHistoryAsync(
         string analysis, string userQuestion = "",
-        string? screenshotPath = null, string imageHash = "")
+        string? screenshotPath = null, string imageHash = "",
+        string promptTemplateId = "", string promptTemplateName = "")
     {
         var resp = await _http.PostAsJsonAsync("/history/save", new
         {
@@ -87,6 +94,8 @@ public class InferenceClient : IDisposable
             user_question = userQuestion,
             screenshot_path = screenshotPath,
             image_hash = imageHash,
+            prompt_template_id = promptTemplateId,
+            prompt_template_name = promptTemplateName,
         });
         resp.EnsureSuccessStatusCode();
         var result = await resp.Content.ReadFromJsonAsync<JsonElement>();
@@ -198,4 +207,8 @@ public class HistoryEntry
     public List<string> Tags { get; set; } = [];
     [JsonPropertyName("is_favorite")]
     public bool IsFavorite { get; set; }
+    [JsonPropertyName("prompt_template_id")]
+    public string PromptTemplateId { get; set; } = "";
+    [JsonPropertyName("prompt_template_name")]
+    public string PromptTemplateName { get; set; } = "";
 }

@@ -15,6 +15,7 @@ public class AppConfig
     public LlmConfig Llm { get; set; } = new();
     public HotkeyConfig Hotkeys { get; set; } = new();
     public DataConfig Data { get; set; } = new();
+    public PromptConfig Prompt { get; set; } = new();
 
     public static string AppDataDir { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -259,4 +260,14 @@ public class DataConfig
     public bool SaveScreenshots { get; set; } = false;
     public string ScreenshotPath { get; set; } = "";
     public int HistoryRetentionDays { get; set; } = 30;
+}
+
+public class PromptConfig
+{
+    public string SelectedTemplateId { get; set; } = PromptTemplateStoreDefaults.DefaultTemplateId;
+}
+
+internal static class PromptTemplateStoreDefaults
+{
+    public const string DefaultTemplateId = "builtin.default";
 }
